@@ -55,6 +55,80 @@ async function fetchAPI(endpoint, body) {
     }
     return json;
 }
+let betaStatusCache = null;
+function renderBetaBanner() {
+    const banner = document.getElementById("betaBanner");
+    const text = document.getElementById("betaBannerText");
+    if (!banner || !text) return;
+    const s = betaStatusCache;
+    banner.classList.remove("pending");
+    if (!s || s.isBeta) {
+        banner.style.display = "none";
+        return;
+    }
+    if (s.status === "pending") {
+        banner.style.display = "flex";
+        banner.classList.add("pending");
+        text.textContent = "Your Beta Application Is Pending Review";
+        return;
+    }
+    if (s.status === "denied" && s.canReapplyAt && Date.now() < s.canReapplyAt) {
+        banner.style.display = "none";
+        return;
+    }
+    banner.style.display = "flex";
+    text.textContent = "Beta Applications Are Now Open! Click Here To Apply";
+}
+async function initBetaBanner() {
+    if (mode) return;
+    const banner = document.getElementById("betaBanner");
+    const modal = document.getElementById("betaModal");
+    const input = document.getElementById("betaReasonInput");
+    const count = document.getElementById("betaReasonCount");
+    const submitBtn = document.getElementById("betaSubmitBtn");
+    const cancelBtn = document.getElementById("betaCancelBtn");
+    if (!banner || !modal) return;
+    try {
+        const token = await getAuthToken();
+        if (!token) return;
+        const res = await fetch(`${a}/beta/status`, { headers: { "Authorization": "Bearer " + token } });
+        if (!res.ok) return;
+        betaStatusCache = await res.json();
+    } catch (e) {
+        console.error("Beta Status Error:", e);
+        return;
+    }
+    renderBetaBanner();
+    const openModal = () => {
+        if (betaStatusCache?.status === "pending") return;
+        modal.style.display = "flex";
+        input.focus();
+    };
+    const closeModal = () => { modal.style.display = "none"; };
+    banner.onclick = openModal;
+    banner.onkeydown = (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); openModal(); } };
+    cancelBtn.onclick = closeModal;
+    modal.onclick = (e) => { if (e.target === modal) closeModal(); };
+    input.oninput = () => { count.textContent = `${input.value.length} / 1000`; };
+    submitBtn.onclick = async () => {
+        const reason = input.value.trim();
+        if (reason.length < 10) return showError("Please Write At Least 10 Characters");
+        submitBtn.disabled = true;
+        try {
+            await fetchAPI("beta/apply", { reason });
+            betaStatusCache = { isBeta: false, status: "pending", submittedAt: Date.now() };
+            input.value = "";
+            count.textContent = "0 / 1000";
+            closeModal();
+            renderBetaBanner();
+            showSuccess("Beta Application Submitted!");
+        } catch (err) {
+            showError("Failed To Submit: " + err.message);
+        } finally {
+            submitBtn.disabled = false;
+        }
+    };
+}
 async function applyBanStatusToAccountPage() {
     const editableIds = [
         "editDisplayBtn", "saveDisplayBtn", "cancelDisplayBtn",
@@ -1119,6 +1193,7 @@ if (unsub) {
             { key: "premium3", icon: "ic ic-hearts", title: "This User Has Infinite Campus Premium T3", color: "red", short: "Premium T3" },
             { key: "premium2", icon: "ic ic-heart-fill", title: "This User Has Infinite Campus Premium T2", color: "orange", short: "Premium T2" },
             { key: "premium1", icon: "ic ic-heart-half", title: "This User Has Infinite Campus Premium T1", color: "yellow", short: "Premium" },
+            { key: "isBeta", icon: "ic ic-bug", title: "This User Is A Beta Tester", color: "#b388ff", short: "Beta Tester" },
             { key: "isDonater", icon: "ic ic-balloon-heart", title: "This User Has Donated To Infinite Campus", color: "#00E5FF", short: "Donator"},
             { key: "isUploader", icon: "ic ic-film", title: "This User Has Uploaded A Movie To Infinite Campus", color: "grey", short: "Uploader"},
             { key: "mileStone", icon: "ic ic-award", title: "This User Is The 100th Signed Up User", color: "yellow", short: "100th User" },
@@ -2552,6 +2627,10 @@ if (unsub) {
                     adminBtn.style.display = 'flex';
                     hasAnyRole = true;
                 }
+                if (profile.isBeta) {
+                    addBadge("This User Is A Beta Tester", "#b388ff", "ic ic-bug", "Beta Tester");
+                    hasAnyRole = true;
+                }
                 if (profile.isCoOwner) {
                     addBadge("Co-Owner", "lightblue", "ic ic-shield-fill");
                     adminBtn.style.display = 'flex';
@@ -2691,6 +2770,7 @@ if (unsub) {
             await loadUserDis(user.uid);
             await loadUserProfilePic(user.uid);
             await applyBanStatusToAccountPage();
+            initBetaBanner();
             await initAccountStatusUI(user);
             window.__appResolve();
         }

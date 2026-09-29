@@ -316,6 +316,7 @@ if (kdsuhPage == "/InfiniteAdmins.html") {
         let typingContainer;
         let typingListDiv;
         let unverifiedContainer;
+        let betaContainer;
         function createTypingAndUnverifiedUI() {
             if (!typingSection) {
                 console.warn("Typing Element Not Found");
@@ -361,8 +362,31 @@ if (kdsuhPage == "/InfiniteAdmins.html") {
             const viewer = document.createElement("div");
             viewer.id = "unverifiedViewer";
             unverifiedContainer.appendChild(viewer);
+            betaContainer = document.createElement("div");
+            betaContainer.id = "betaContainer";
+            betaContainer.style.width = "420px";
+            betaContainer.style.border = "1px solid rgba(255,255,255,0.06)";
+            betaContainer.style.padding = "12px";
+            betaContainer.style.borderRadius = "8px";
+            betaContainer.style.background = "#0f0f0f";
+            betaContainer.style.color = "#ddd";
+            const betaTitle = document.createElement("h3");
+            betaTitle.id = "betaTitle";
+            betaTitle.textContent = "Pending Beta Applicants";
+            betaTitle.style.margin = "0 0 8px 0";
+            betaTitle.style.fontSize = "16px";
+            betaContainer.appendChild(betaTitle);
+            const betaViewerEl = document.createElement("div");
+            betaViewerEl.id = "betaViewer";
+            betaContainer.appendChild(betaViewerEl);
+            const rightColumn = document.createElement("div");
+            rightColumn.style.display = "flex";
+            rightColumn.style.flexDirection = "column";
+            rightColumn.style.gap = "16px";
+            rightColumn.appendChild(unverifiedContainer);
+            rightColumn.appendChild(betaContainer);
             typingSection.appendChild(typingContainer);
-            typingSection.appendChild(unverifiedContainer);
+            typingSection.appendChild(rightColumn);
         }
         createTypingAndUnverifiedUI();
         let unverifiedUsers = [];
@@ -404,6 +428,7 @@ if (kdsuhPage == "/InfiniteAdmins.html") {
             });
         }
         function listenForUnverifiedUsers() {
+            startBetaApplicantsPolling();
             dbListen("users", (data) => {
                 if (!data) return;
                 const all = data;
@@ -606,6 +631,178 @@ if (kdsuhPage == "/InfiniteAdmins.html") {
                 };
                 btnArea.appendChild(extraDelete);
             }
+            viewer.appendChild(btnArea);
+        }
+        let betaApplicants = [];
+        let betaIndex = 0;
+        let betaPollStarted = false;
+        const betaNameCache = {};
+        const BETA_ROLE_LABELS = {
+            isOwner: "Owner", isTester: "Tester", isBeta: "Beta Tester", isCoOwner: "Co-Owner", isHAdmin: "Head Admin",
+            isAdmin: "Admin", isDev: "Developer", isUploader: "Uploader", premium3: "Premium T3", premium2: "Premium T2",
+            premium1: "Premium T1", mileStone: "100th User", isPartner: "Partner", verified: "Verified", isSus: "Flagged",
+            isDonater: "Donator", isGuesser: "Guesser", isLink: "Link Sharer"
+        };
+        async function resolveBetaDisplayName(uid) {
+            if (betaNameCache[uid]) return betaNameCache[uid];
+            let name = null;
+            try {
+                if (typeof userProfiles !== "undefined" && userProfiles[uid]?.displayName) name = userProfiles[uid].displayName;
+                if (!name) name = await dbGet(`users/${uid}/profile/displayName`);
+            } catch (e) {
+                console.warn("Beta DisplayName Lookup Failed:", e);
+            }
+            name = name || "Unknown User";
+            betaNameCache[uid] = name;
+            return name;
+        }
+        async function loadBetaApplicants() {
+            try {
+                const res = await fetchAPI("beta/applicants", {});
+                betaApplicants = Array.isArray(res.applicants) ? res.applicants : [];
+                if (betaIndex >= betaApplicants.length) betaIndex = 0;
+                renderBetaViewer();
+            } catch (err) {
+                console.error("Failed To Load Beta Applicants:", err);
+            }
+        }
+        function startBetaApplicantsPolling() {
+            if (betaPollStarted) return;
+            betaPollStarted = true;
+            loadBetaApplicants();
+            setInterval(loadBetaApplicants, 15000);
+        }
+        function showNextBeta() {
+            if (!betaApplicants.length) return;
+            betaIndex = (betaIndex + 1) % betaApplicants.length;
+            renderBetaViewer();
+        }
+        function renderBetaViewer() {
+            const viewer = document.getElementById("betaViewer");
+            const title = document.getElementById("betaTitle");
+            if (!viewer) return;
+            if (title) title.textContent = `Pending Beta Applicants (${betaApplicants.length})`;
+            viewer.innerHTML = "";
+            if (!betaApplicants.length) {
+                const none = document.createElement("div");
+                none.textContent = "No Pending Beta Applicants.";
+                viewer.appendChild(none);
+                return;
+            }
+            const current = betaApplicants[betaIndex];
+            const uid = current.uid;
+            const header = document.createElement("div");
+            header.style.display = "flex";
+            header.style.alignItems = "center";
+            header.style.gap = "10px";
+            const img = document.createElement("img");
+            img.src = `${pfpDomain}/${uid}?t=${Date.now()}`;
+            img.width = 64;
+            img.height = 64;
+            img.style.borderRadius = "8px";
+            img.alt = "pic";
+            const titleBlock = document.createElement("div");
+            const nameEl = document.createElement("div");
+            nameEl.textContent = betaNameCache[uid] || "Loading...";
+            nameEl.style.fontWeight = "700";
+            nameEl.style.fontSize = "15px";
+            const idEl = document.createElement("div");
+            idEl.textContent = `UID: ${uid}`;
+            idEl.style.fontSize = "12px";
+            idEl.style.opacity = "0.8";
+            titleBlock.appendChild(nameEl);
+            titleBlock.appendChild(idEl);
+            header.appendChild(img);
+            header.appendChild(titleBlock);
+            viewer.appendChild(header);
+            resolveBetaDisplayName(uid).then((n) => {
+                if (betaApplicants[betaIndex]?.uid === uid) nameEl.textContent = n;
+            });
+            const fields = document.createElement("div");
+            fields.style.marginTop = "8px";
+            fields.style.fontSize = "13px";
+            fields.style.lineHeight = "1.5";
+            const addLine = (label, value) => {
+                const row = document.createElement("div");
+                const b = document.createElement("span");
+                b.style.fontWeight = "600";
+                b.textContent = `${label}: `;
+                const v = document.createElement("span");
+                v.textContent = value;
+                row.appendChild(b);
+                row.appendChild(v);
+                fields.appendChild(row);
+                return row;
+            };
+            addLine("Email", current.email || "(No Email)");
+            addLine("User ID", uid);
+            addLine("Submitted", current.submittedAt ? new Date(current.submittedAt).toLocaleString() : "Unknown");
+            const ageText = current.accountAge || (Number.isFinite(current.accountAgeDays) ? `${current.accountAgeDays} Days` : "Unknown");
+            const createdText = current.accountCreatedAt ? ` (Created ${new Date(current.accountCreatedAt).toLocaleDateString()})` : "";
+            addLine("Account Age", ageText + createdText);
+            const roleKeys = Object.keys(current.roles || {}).filter(k => current.roles[k]);
+            addLine("Roles", roleKeys.length ? roleKeys.map(k => BETA_ROLE_LABELS[k] || k).join(", ") : "None");
+            const reasonLabel = document.createElement("div");
+            reasonLabel.textContent = "Why They Want To Be A Beta Tester:";
+            reasonLabel.style.fontWeight = "600";
+            reasonLabel.style.marginTop = "8px";
+            fields.appendChild(reasonLabel);
+            const reasonEl = document.createElement("div");
+            reasonEl.textContent = current.reason || "(No Reason Given)";
+            reasonEl.style.whiteSpace = "pre-wrap";
+            reasonEl.style.wordBreak = "break-word";
+            reasonEl.style.background = "#1b1b1b";
+            reasonEl.style.border = "1px solid #333";
+            reasonEl.style.borderRadius = "6px";
+            reasonEl.style.padding = "8px";
+            reasonEl.style.marginTop = "4px";
+            reasonEl.style.maxHeight = "180px";
+            reasonEl.style.overflowY = "auto";
+            fields.appendChild(reasonEl);
+            viewer.appendChild(fields);
+            const btnArea = document.createElement("div");
+            btnArea.style.marginTop = "12px";
+            btnArea.style.display = "flex";
+            btnArea.style.gap = "8px";
+            btnArea.style.alignItems = "center";
+            const review = (action) => {
+                const name = betaNameCache[uid] || uid;
+                const verb = action === "accept" ? "Accept" : "Decline";
+                showConfirm(`${verb} ${name}'s Beta Application? An Email Will Be Sent To Them.`, async function(result) {
+                    if (!result) return showSuccess("Canceled");
+                    try {
+                        const res = await fetchAPI("beta/review", { uid, action });
+                        betaApplicants = betaApplicants.filter(x => x.uid !== uid);
+                        if (betaIndex >= betaApplicants.length) betaIndex = 0;
+                        renderBetaViewer();
+                        if (res.emailSent) {
+                            showSuccess(action === "accept" ? "Accepted, Email Sent" : "Declined, Email Sent");
+                        } else {
+                            showError(`${action === "accept" ? "Accepted" : "Declined"}, But Email Failed: ${res.emailError || "Unknown Error"}`);
+                        }
+                    } catch (err) {
+                        showError(`Failed To ${verb}: ` + err.message);
+                    }
+                });
+            };
+            const acceptBtn = document.createElement("button");
+            acceptBtn.textContent = "Accept";
+            acceptBtn.classList = "btn btn-secondary";
+            acceptBtn.style.cursor = "pointer";
+            acceptBtn.onclick = () => review("accept");
+            btnArea.appendChild(acceptBtn);
+            const declineBtn = document.createElement("button");
+            declineBtn.textContent = "Decline";
+            declineBtn.classList = "btn btn-secondary";
+            declineBtn.style.cursor = "pointer";
+            declineBtn.onclick = () => review("deny");
+            btnArea.appendChild(declineBtn);
+            const nextBtn = document.createElement("button");
+            nextBtn.textContent = "Next";
+            nextBtn.classList = "btn btn-secondary";
+            nextBtn.style.cursor = "pointer";
+            nextBtn.onclick = showNextBeta;
+            btnArea.appendChild(nextBtn);
             viewer.appendChild(btnArea);
         }
         if (deleteTypingBtn) {

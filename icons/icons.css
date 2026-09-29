@@ -100,6 +100,10 @@ i {
     mask-image: url('/icons/broadcast.svg');
     -webkit-mask-image: url('/icons/broadcast.svg');
 }
+.ic-bug {
+    mask-image: url('/icons/bug.svg');
+    -webkit-mask-image: url('/icons/bug.svg');
+}
 .ic-bug-fill {
     mask-image: url('/icons/bug-fill.svg');
     -webkit-mask-image: url('/icons/bug-fill.svg');
