@@ -19,6 +19,8 @@ const broken = document.getElementById("brokenPxy");
 let fullscreenBtn = null;
 let isFullscreen = false;
 let scramjet = null;
+let scramjetReady = Promise.resolve();
+const SCRAMJET_PREFIX = "/scramjet/";
 console.log("[proxy] location.hostname (n) =", n);
 console.log("[proxy] location.href =", location.href);
 console.log("[proxy] $scramjetLoadController available:", typeof $scramjetLoadController !== "undefined");
@@ -32,7 +34,11 @@ if (typeof $scramjetLoadController !== "undefined") {
         };
         console.log("[proxy] scramjet file URLs:", scramjetFiles);
         scramjet = new ScramjetController({ files: scramjetFiles });
-        scramjet.init();
+        // init() writes the proxy config into IndexedDB; keep the promise so we can
+        // wait for it before navigating instead of racing it.
+        scramjetReady = Promise.resolve(scramjet.init()).catch((err) => {
+            console.error("[proxy] scramjet.init() rejected:", err);
+        });
         console.log("[proxy] scramjet initialized successfully");
     } catch (err) {
         console.error("[proxy] scramjet initialization FAILED:", err);
@@ -68,8 +74,12 @@ async function registerSW() {
 	}
 	console.log("[proxy] registering service worker:", stockSW);
 	try {
-		const reg = await navigator.serviceWorker.register(stockSW);
+		// updateViaCache:"none" stops the browser from reusing a cached copy of sw.js,
+		// which is a common cause of a stale worker serving "site can't be reached".
+		const reg = await navigator.serviceWorker.register(stockSW, { updateViaCache: "none" });
 		console.log("[proxy] service worker registered, scope:", reg.scope);
+		try { await reg.update(); } catch (e) { console.warn("[proxy] sw update check failed:", e); }
+		await waitForActiveWorker(reg);
 		if (reg.installing) console.log("[proxy] sw state: installing");
 		if (reg.waiting) console.log("[proxy] sw state: waiting");
 		if (reg.active) console.log("[proxy] sw state: active");
@@ -77,6 +87,106 @@ async function registerSW() {
 		console.error("[proxy] service worker registration FAILED:", err);
 		throw err;
 	}
+}
+function waitForActiveWorker(reg, timeoutMs = 5000) {
+    return new Promise((resolve) => {
+        if (reg.active && reg.active.state === "activated") return resolve();
+        const worker = reg.installing || reg.waiting || reg.active;
+        if (!worker) return resolve();
+        const timer = setTimeout(resolve, timeoutMs);
+        const check = () => {
+            if (worker.state === "activated") {
+                clearTimeout(timer);
+                resolve();
+            }
+        };
+        worker.addEventListener("statechange", check);
+        check();
+    });
+}
+// Turns a real URL into its proxied (/scramjet/...) form so it is fetched through the proxy.
+function proxifyUrl(realUrl) {
+    if (!realUrl) return "";
+    if (realUrl.includes(SCRAMJET_PREFIX) || realUrl.startsWith("data:") || realUrl.startsWith("blob:")) return realUrl;
+    try {
+        if (scramjet && typeof scramjet.encodeUrl === "function") {
+            return scramjet.encodeUrl(realUrl);
+        }
+    } catch (err) {
+        console.warn("[proxy] scramjet.encodeUrl failed:", err);
+    }
+    return SCRAMJET_PREFIX + encodeURIComponent(realUrl);
+}
+// Wipes everything that can leave the proxy stuck: service workers, caches and scramjet's IndexedDB config.
+async function resetProxyState() {
+    console.warn("[proxy] resetting proxy state (service workers, caches, scramjet db)");
+    try {
+        const regs = await navigator.serviceWorker.getRegistrations();
+        await Promise.all(regs.map((r) => r.unregister()));
+    } catch (err) {
+        console.warn("[proxy] unregistering service workers failed:", err);
+    }
+    try {
+        if (window.caches) {
+            const keys = await caches.keys();
+            await Promise.all(keys.map((k) => caches.delete(k)));
+        }
+    } catch (err) {
+        console.warn("[proxy] clearing caches failed:", err);
+    }
+    try {
+        if (indexedDB.databases) {
+            const dbs = await indexedDB.databases();
+            await Promise.all(
+                dbs.filter((d) => /scramjet/i.test(d.name || "")).map((d) => new Promise((res) => {
+                    const req = indexedDB.deleteDatabase(d.name);
+                    req.onsuccess = req.onerror = req.onblocked = () => res();
+                }))
+            );
+        }
+    } catch (err) {
+        console.warn("[proxy] clearing scramjet db failed:", err);
+    }
+    if (scramjet) {
+        scramjetReady = Promise.resolve(scramjet.init()).catch((err) => {
+            console.error("[proxy] scramjet.init() after reset rejected:", err);
+        });
+        await scramjetReady;
+    }
+}
+window.resetProxy = resetProxyState;
+// Registers the SW, waits for scramjet's config, and (re)points bare-mux at the wisp server.
+async function prepareProxy() {
+    try {
+        await registerSW();
+    } catch (err) {
+        err.stage = "sw";
+        throw err;
+    }
+    try {
+        await scramjetReady;
+        const wispUrl =
+            (location.protocol === "https:" ? "wss" : "ws") + "://" + location.host + "/wisp/";
+        console.log("[proxy] wispUrl =", wispUrl);
+        // Always set the transport. Skipping it when it "already matches" left a dead
+        // websocket in the shared worker after the server restarted.
+        await connection.setTransport("/libcurl/index.mjs", [{ websocket: wispUrl }]);
+        console.log("[proxy] transport set successfully");
+    } catch (err) {
+        err.stage = "transport";
+        throw err;
+    }
+}
+// True when the frame is showing a browser error page (cross-origin/chrome-error) instead of a proxied page.
+function frameLooksBroken(frame) {
+    try {
+        const win = frame.contentWindow;
+        if (!win) return true;
+        void win.location.href;
+        return !frame.contentDocument;
+    } catch {
+        return true;
+    }
 }
 function getBaseDomain(input) {
     try {
@@ -449,39 +559,14 @@ async function loadIntoActiveTab(input) {
     } else {
         createFullscreenButton();
     }
+    tab.recovering = false;
     try {
-        await registerSW();
+        await prepareProxy();
     } catch (err) {
-        console.error("[proxy] aborting load — service worker failed:", err);
+        const isSw = err && err.stage === "sw";
+        console.error(isSw ? "[proxy] aborting load — service worker failed:" : "[proxy] setting bare-mux transport FAILED:", err);
         pxyErr.style.display = "block";
-        error.textContent = "Service Worker failed.";
-        errorCode.textContent = err.toString();
-        hidePxyLoader();
-        return;
-    }
-    let wispUrl =
-        (location.protocol === "https:" ? "wss" : "ws") +
-        "://" +
-        location.host +
-        "/wisp/";
-    console.log("[proxy] wispUrl =", wispUrl);
-    console.log("[proxy] bare-mux connection object:", connection);
-    try {
-        const currentTransport = await connection.getTransport();
-        console.log("[proxy] current bare-mux transport:", currentTransport);
-        if (currentTransport !== "/libcurl/index.mjs") {
-            console.log("[proxy] setting bare-mux transport to /libcurl/index.mjs with websocket:", wispUrl);
-            await connection.setTransport("/libcurl/index.mjs", [
-                { websocket: wispUrl },
-            ]);
-            console.log("[proxy] transport set successfully");
-        } else {
-            console.log("[proxy] transport already set, skipping");
-        }
-    } catch (err) {
-        console.error("[proxy] setting bare-mux transport FAILED:", err);
-        pxyErr.style.display = "block";
-        error.textContent = "Proxy transport failed.";
+        error.textContent = isSw ? "Service Worker failed." : "Proxy transport failed.";
         errorCode.textContent = err.toString();
         hidePxyLoader();
         return;
@@ -498,21 +583,63 @@ async function loadIntoActiveTab(input) {
     showPxyLoader();
     tab.frame.onload = null;
     tab.frame.onload = () => {
+        // If the frame is showing a browser "site can't be reached" page, the service worker,
+        // its cached config or the transport is stale. Reset everything and retry once.
+        if (frameLooksBroken(tab.frame)) {
+            if (!tab.recovering) {
+                tab.recovering = true;
+                console.warn("[proxy] frame looks broken, resetting proxy state and retrying once");
+                (async () => {
+                    try {
+                        await resetProxyState();
+                        await prepareProxy();
+                        tab.frameObj.go(url);
+                    } catch (err) {
+                        console.error("[proxy] auto-recovery failed:", err);
+                        tab.isLoading = false;
+                        hidePxyLoader();
+                        pxyErr.style.display = "block";
+                        error.textContent = "Proxy recovery failed.";
+                        errorCode.textContent = err.toString();
+                    }
+                })();
+                return;
+            }
+        } else {
+            tab.recovering = false;
+        }
         try {
             const doc = tab.frame.contentDocument || tab.frame.contentWindow.document;
             const pageTitle = doc.title || getBaseDomain(input);
             const titleElement = tab.tabBtn.querySelector(".tab-title");
             titleElement.textContent = pageTitle;
             tab.tabBtn.title = `${pageTitle}`;
-            let icon = doc.querySelector("link[rel~='icon']");
             const faviconImg = tab.tabBtn.querySelector(".tab-favicon");
+            // Real URL of the page as it is now (after redirects), used as the base for the fallback icon.
+            let realPageUrl = url;
+            try {
+                const decoded = decodeScramjetUrl(tab.frame.contentWindow.location.href);
+                if (/^https?:\/\//i.test(decoded)) realPageUrl = decoded;
+            } catch {}
+            let iconUrl = "";
+            const icon = doc.querySelector("link[rel~='icon']");
             if (icon && icon.href) {
-                faviconImg.src = icon.href;
+                iconUrl = icon.href;
+            } else {
+                try {
+                    iconUrl = new URL("/favicon.ico", realPageUrl).toString();
+                } catch {}
+            }
+            if (iconUrl) {
+                // Load the icon through the proxy too, instead of fetching it directly.
+                faviconImg.onerror = () => {
+                    faviconImg.onerror = null;
+                    faviconImg.style.display = "none";
+                };
+                faviconImg.src = proxifyUrl(iconUrl);
                 faviconImg.style.display = "inline-block";
             } else {
-                const fallback = new URL(input.startsWith("http") ? input : "https://" + input);
-                faviconImg.src = fallback.origin + "/favicon.ico";
-                faviconImg.style.display = "inline-block";
+                faviconImg.style.display = "none";
             }
         } catch (err) {
             const fallbackTitle = getBaseDomain(input);
@@ -578,7 +705,7 @@ if ("getBattery" in navigator) {
 }
 const hosturl = window.location.host;
 function setRandomPhrase() { 
-        const phrases = [ 
+    const phrases = [ 
         "Walking By The Wall",
         "The Shadows Will Not Fall",
         "Is Silently Ignored",
