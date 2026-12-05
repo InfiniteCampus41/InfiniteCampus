@@ -39,6 +39,22 @@ if (isSecondSundayOfMay) {
     rightFtMsg = `Sleighing Teachers Since 2024`;
     leftFtMsg = `Made With Festive Mischief`;
 }
+const V2_BANNER_KEY = "v2BannerDismissed";
+const V2_BANNER_LINK = "InfiniteArticles.html?slug=7";
+let v2BannerDismissed = false;
+try {
+    v2BannerDismissed = localStorage.getItem(V2_BANNER_KEY) === "true";
+} catch (e) {}
+const bannerHTML = v2BannerDismissed ? "" : `
+    <div id="v2-banner" role="region" aria-label="Announcement">
+        <a id="v2-banner-link" href="${V2_BANNER_LINK}">
+            <span>V2 Is Coming Soon! Click To Read More</span>
+        </a>
+        <button id="v2-banner-close" type="button" aria-label="Dismiss banner">
+            <i class="ic ic-x-lg"></i>
+        </button>
+    </div>
+`;
 const headerHTML = `
     <header id="site-header" class="themed">
         <div id="header-left">
@@ -134,6 +150,7 @@ const headerHTML = `
         <div id="snowContainer">
         </div>
     </header>
+    ${bannerHTML}
     <div id="mobileSidePanel" class="themed">
         <div id="mobileSidePanelHeader">
             <a id="lgbtn" href="index.html">
@@ -509,12 +526,16 @@ document.addEventListener("DOMContentLoaded", () => {
     function updateHeaderFooterHeights() {
         const header = document.getElementById("site-header");
         const footer = document.getElementById("site-footer");
+        const banner = document.getElementById("v2-banner");
         if (!header || !footer) return;
-        const headerHeight = header.offsetHeight;
+        const navHeight = header.offsetHeight;
+        const bannerHeight = banner ? banner.offsetHeight : 0;
         const footerHeight = footer.offsetHeight;
+        document.documentElement.style.setProperty("--navHeight", navHeight + "px");
+        document.documentElement.style.setProperty("--bannerHeight", bannerHeight + "px");
         document.documentElement.style.setProperty(
             "--headerHeight",
-            headerHeight + "px"
+            (navHeight + bannerHeight) + "px"
         );
         document.documentElement.style.setProperty(
             "--footerHeight",
@@ -523,6 +544,17 @@ document.addEventListener("DOMContentLoaded", () => {
     }
     updateHeaderFooterHeights();
     window.addEventListener("resize", updateHeaderFooterHeights);
+    const v2Banner = document.getElementById("v2-banner");
+    const v2Close = document.getElementById("v2-banner-close");
+    if (v2Banner && v2Close) {
+        v2Close.addEventListener("click", () => {
+            v2Banner.remove();
+            try {
+                localStorage.setItem(V2_BANNER_KEY, "true");
+            } catch (e) {}
+            updateHeaderFooterHeights();
+        });
+    }
     appendToMain();
 });
 function appendToMain() {
@@ -667,12 +699,12 @@ if (!isChattersPage) {
         loader.style.flexDirection = "column";
         loader.style.opacity = "1";
         loader.style.color = "white";
-        loader.style.top = "60px";
+        loader.style.top = "var(--headerHeight)";
     }
     function hideLoader() {
         cancelSlowTimer();
         loader.style.opacity = "0";
-        loader.style.top = "60px";
+        loader.style.top = "var(--headerHeight)";
         setTimeout(() => {
             loader.style.display = "none";
         }, 600);
@@ -690,7 +722,7 @@ if (!isChattersPage) {
     function hidePxyLoader() {
         cancelSlowTimer();
         loader.style.opacity = "0";
-        loader.style.top = '60px';
+        loader.style.top = "var(--headerHeight)";
         setTimeout(() => {
             loader.style.display = "none";
         }, 600);

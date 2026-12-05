@@ -1778,7 +1778,7 @@ footer {
     transition: transform 0.05s linear;
 }
 header {
-    height:var(--headerHeight);
+    height:var(--navHeight, 60px);
     position:fixed;
     top: 0;
     left: 0;
@@ -2679,7 +2679,7 @@ input[type="range"]::-webkit-slider-thumb {
     bottom: calc(var(--footerHeight) + 5px);
 }
 #logo {
-    height: calc(var(--headerHeight) - 1px);
+    height: calc(var(--navHeight, 60px) - 1px);
     transition:0.3s all;
 }
 #logo:hover, #toggle:hover, .dropdown-toggle:hover, #header-right a:hover,
@@ -5343,7 +5343,7 @@ select {
 }
 #site-header {
     display: flex;
-    height:var(--headerHeight);
+    height:var(--navHeight, 60px);
     align-items: center;
     justify-content: space-between;
     padding: 10px 16px;
@@ -5434,7 +5434,7 @@ select {
     left: 0;
     z-index:2;
     width: 100%;
-    height: var(--headerHeight);
+    height: var(--navHeight, 60px);
     pointer-events: none;
 }
 .snowflake {
@@ -7457,4 +7457,47 @@ th, td {
     height: 100%;
     border: none;
     border-radius: 10px;
+}
+#v2-banner {
+    position: fixed;
+    top: var(--navHeight, 60px);
+    left: 0;
+    right: 0;
+    z-index: 10;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    padding: 6px 44px;
+    box-sizing: border-box;
+    background: var(--ic-panel-2);
+    border-bottom: 1px solid var(--ic-accent);
+    color: #fff;
+    font-size: 14px;
+    text-align: center;
+}
+#v2-banner-link {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    color: inherit;
+    text-decoration: none;
+}
+#v2-banner-link:hover span {
+    text-decoration: underline;
+}
+#v2-banner-close {
+    position: absolute;
+    right: 10px;
+    top: 50%;
+    transform: translateY(-50%);
+    background: none;
+    border: none;
+    color: inherit;
+    cursor: pointer;
+    padding: 4px 6px;
+    opacity: 0.7;
+}
+#v2-banner-close:hover {
+    opacity: 1;
 }
